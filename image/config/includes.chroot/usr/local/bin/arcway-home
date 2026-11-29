@@ -1,0 +1,4 @@
+#!/bin/sh
+# Exact window title keeps focus on the existing launcher instance.
+wmctrl -F -a Arcway 2>/dev/null && exit 0
+exec flock -n "${XDG_RUNTIME_DIR:?}/arcway-launcher.lock" /usr/local/bin/arcway

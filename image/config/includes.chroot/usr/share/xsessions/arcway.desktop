@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Arcway
+Comment=Console-style desktop for Linux
+Exec=/usr/local/bin/arcway-session
+TryExec=/usr/local/bin/arcway-session
+Type=Application
+DesktopNames=Openbox

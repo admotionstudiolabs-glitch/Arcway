@@ -1,0 +1,17 @@
+firmware-atheros
+firmware-brcm80211
+firmware-intel-graphics
+firmware-intel-sound
+firmware-iwlwifi
+firmware-realtek
+initramfs-tools
+intel-microcode
+linux-image-amd64
+live-boot
+live-boot-initramfs-tools
+live-config
+live-config-systemd
+locales
+sudo
+systemd-sysv
+user-setup
