@@ -1,0 +1,4 @@
+#pragma once
+
+#define ARCWAY_PAD_MOUSE_SELECTION "_ARCWAY_PAD_MOUSE"
+#define ARCWAY_MENU_HOLD_MS 700

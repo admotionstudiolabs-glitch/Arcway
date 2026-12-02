@@ -1,5 +1,5 @@
-#!/bin/sh
-# LightDM owns the X server. Let Openbox define the length of the login session.
+#!/bin/bash
+# LightDM owns the X server. End the session if either the window manager or launcher exits.
 dbus-update-activation-environment --systemd DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP
 openbox &
 wm_pid=$!
@@ -26,12 +26,51 @@ blueman-applet &
 bluetooth_pid=$!
 xbindkeys -n -f /usr/share/arcway/xbindkeysrc &
 keys_pid=$!
-/usr/local/bin/arcway-home &
-home_pid=$!
-trap 'kill "$wm_pid" 2>/dev/null' HUP INT TERM
+home_pid=
+dialog_pid=
+cleanup() {
+    kill "$wm_pid" "$agent_pid" "$bluetooth_pid" "$keys_pid" ${home_pid:+"$home_pid"} \
+        ${dialog_pid:+"$dialog_pid"} 2>/dev/null
+    wait 2>/dev/null
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
-wait "$wm_pid"
-result=$?
-kill "$agent_pid" "$bluetooth_pid" "$keys_pid" "$home_pid" 2>/dev/null
-wait 2>/dev/null
-exit "$result"
+wait_for() {
+    # Bash can omit an already completed job from wait -n.
+    if ! kill -0 "$wm_pid" 2>/dev/null; then
+        ended=$wm_pid
+        wait "$wm_pid"
+    elif ! kill -0 "$1" 2>/dev/null; then
+        ended=$1
+        wait "$1"
+    else
+        wait -n -p ended "$wm_pid" "$1" 2>/dev/null
+        local result=$?
+        if [[ $result == 127 && -z ${ended:-} ]]; then
+            ended=$1
+            wait "$1"
+        else
+            return "$result"
+        fi
+    fi
+}
+
+while :; do
+    /usr/local/bin/arcway-home &
+    home_pid=$!
+    wait_for "$home_pid"
+    result=$?
+    if [[ ${ended:-} != "$home_pid" ]]; then exit "$result"; fi
+    home_pid=
+    if [[ $result == 0 ]]; then exit 0; fi
+
+    xmessage -center -buttons 'Retry:0,Sign out:1' -default Retry \
+        'Arcway could not open the dashboard. Retry or sign out to return to the login screen.' &
+    dialog_pid=$!
+    wait_for "$dialog_pid"
+    result=$?
+    if [[ ${ended:-} != "$dialog_pid" ]]; then exit "$result"; fi
+    dialog_pid=
+    if [[ $result != 0 ]]; then exit 1; fi
+done

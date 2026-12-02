@@ -53,6 +53,8 @@ private:
         Action direction = Action::None;
         Uint64 repeatAt = 0;
         ViewButton view{};
+        ViewButton options{};
+        bool optionsBlocked = false;
     };
     struct Job {
         int pid;

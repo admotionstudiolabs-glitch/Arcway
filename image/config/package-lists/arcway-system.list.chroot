@@ -3,6 +3,7 @@ firmware-brcm80211
 firmware-intel-graphics
 firmware-intel-sound
 firmware-iwlwifi
+firmware-nvidia-graphics
 firmware-realtek
 initramfs-tools
 intel-microcode

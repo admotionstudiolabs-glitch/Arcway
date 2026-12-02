@@ -2,6 +2,9 @@ name: Build Arcway ISO
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - codex/arcway-acer-readiness
 
 permissions:
   contents: read
@@ -9,7 +12,7 @@ permissions:
 jobs:
   iso:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Build on Debian 13
@@ -29,7 +32,8 @@ jobs:
         with:
           name: arcway-amd64
           path: |
-            build/arcway-amd64.iso
-            build/arcway-amd64.iso.sha256
+            build/releases/*/arcway-amd64.iso
+            build/releases/*/arcway-amd64.iso.sha256
+            build/releases/*/arcway-amd64.source-sha256
           if-no-files-found: error
           compression-level: 0

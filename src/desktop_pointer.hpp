@@ -6,6 +6,7 @@
 namespace arcway {
 
 enum class ViewGesture { None, Tap, Hold };
+enum class DesktopKey { Escape, Tab };
 
 class ViewButton {
 public:
@@ -16,12 +17,20 @@ private:
     bool held_ = false;
 };
 
+struct PointerTouch {
+    float x = 0;
+    float y = 0;
+};
+
 struct PointerControls {
     int x = 0;
     int y = 0;
     int leftTrigger = 0;
     int rightTrigger = 0;
     bool scroll = false;
+    bool primary = false;
+    bool secondary = false;
+    std::optional<PointerTouch> touch = std::nullopt;
 };
 
 struct PointerFrame {
@@ -41,6 +50,9 @@ private:
     double xRemainder_ = 0;
     double yRemainder_ = 0;
     double wheelRemainder_ = 0;
+    double touchXRemainder_ = 0;
+    double touchYRemainder_ = 0;
+    std::optional<PointerTouch> touch_;
     bool left_ = false;
     bool right_ = false;
     bool suppressLeft_ = false;
@@ -57,6 +69,7 @@ public:
     bool active() const { return active_; }
     const char* start(const PointerControls& controls, std::uint64_t now);
     void update(const PointerControls& controls, std::uint64_t now);
+    void tapKey(DesktopKey key);
     void stop();
 
 private:

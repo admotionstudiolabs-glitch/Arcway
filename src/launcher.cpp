@@ -1,4 +1,5 @@
 #include "launcher.hpp"
+#include "controller_pointer.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -18,10 +19,10 @@ extern char** environ;
 namespace arcway {
 namespace fs = std::filesystem;
 namespace {
-constexpr SDL_Color white{237, 244, 255, 255};
-constexpr SDL_Color soft{166, 190, 218, 255};
-constexpr SDL_Color cyan{130, 206, 255, 255};
-constexpr SDL_Color separator{103, 148, 193, 60};
+constexpr SDL_Color white{245, 249, 242, 255};
+constexpr SDL_Color soft{180, 195, 188, 255};
+constexpr SDL_Color mint{204, 241, 157, 255};
+constexpr SDL_Color separator{140, 172, 156, 81};
 constexpr int visibleRows = 5;
 
 struct Tile {
@@ -41,8 +42,9 @@ constexpr std::array<Tile, 6> tiles{{
     {"Power", "Power", "Suspend, restart, shut down or sign out.", "Power options", Icon::Power}
 }};
 
-constexpr SDL_Rect tileRect(int index) { return {64 + 188 * index, 450, 176, 138}; }
-constexpr SDL_Rect heroButton{64, 333, 204, 50};
+constexpr SDL_Rect tileRect(int index) { return {64 + 194 * index, 154, 182, 182}; }
+constexpr SDL_Rect detailPanel{64, 373, 1152, 212};
+constexpr SDL_Rect heroButton{90, 518, 204, 43};
 constexpr SDL_Rect backButton{64, 130, 122, 38};
 constexpr SDL_Rect rowRect(int index) { return {64, 259 + index * 67, 788, 59}; }
 
@@ -104,7 +106,7 @@ std::vector<Row> gameLibrary() {
             if (file.extension() != ".desktop" || !entries->is_regular_file(typeError) ||
                 !seen.insert(file.filename().string()).second) continue;
             std::ifstream entry(file);
-            bool group = false, game = false, hidden = false, executable = false;
+            bool group = false, game = false, hidden = false, executable = false, webGame = false;
             std::string name, type;
             for (std::string line; std::getline(entry, line);) {
                 line = trimCr(std::move(line));
@@ -116,12 +118,22 @@ std::vector<Row> gameLibrary() {
                 if (line.rfind("Name=", 0) == 0) name = line.substr(5);
                 if (line.rfind("Type=", 0) == 0) type = line.substr(5);
                 if (line.rfind("Exec=", 0) == 0) executable = line.size() > 5;
+                if (line.rfind("X-Arcway-URL=", 0) == 0) webGame = true;
                 if (line.rfind("Categories=", 0) == 0)
                     game = (";" + line.substr(11) + ";").find(";Game;") != std::string::npos;
                 if (line == "Hidden=true" || line == "NoDisplay=true") hidden = true;
             }
-            if (game && !hidden && executable && type == "Application" && !name.empty())
-                games.push_back({name, "Installed game", {"gio", "launch", file.string()}, {}, true});
+            if (game && !hidden && executable && type == "Application" && !name.empty()) {
+                games.push_back({name, webGame ? "Browser game" : "Installed game",
+                    {"gio", "launch", file.string()}, {}, true});
+                if (file == fs::path("/usr/share/applications/openarena.desktop") &&
+                    fs::exists("/usr/local/bin/arcway-openarena")) {
+                    games.back().command = {"/usr/local/bin/arcway-openarena"};
+                    games.push_back({"OpenArena (local match)", "Start a match against bots",
+                        {"/usr/local/bin/arcway-openarena", "+set", "g_gametype", "0", "+map",
+                            "aggressor", "+addbot", "sarge", "2"}, {}, true});
+                }
+            }
         }
     }
     std::sort(games.begin(), games.end(), [](const Row& a, const Row& b) { return a.label < b.label; });
@@ -154,13 +166,6 @@ Action buttonAction(Uint8 button) {
     }
 }
 
-PointerControls pointerControls(SDL_GameController* device) {
-    return {SDL_GameControllerGetAxis(device, SDL_CONTROLLER_AXIS_RIGHTX),
-        SDL_GameControllerGetAxis(device, SDL_CONTROLLER_AXIS_RIGHTY),
-        SDL_GameControllerGetAxis(device, SDL_CONTROLLER_AXIS_TRIGGERLEFT),
-        SDL_GameControllerGetAxis(device, SDL_CONTROLLER_AXIS_TRIGGERRIGHT),
-        SDL_GameControllerGetButton(device, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0};
-}
 }
 
 Launcher::Launcher(SDL_Renderer* renderer, const fs::path& assets,
@@ -289,6 +294,19 @@ bool Launcher::handle(const SDL_Event& event) {
             disconnect(event.cdevice.which);
             return true;
         case SDL_CONTROLLERBUTTONDOWN: {
+#ifdef __linux__
+            if (pointerController_ == event.cbutton.which) {
+                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_B) {
+                    if (windowFocused_) action(Action::Back);
+                    else desktopPointer_.tapKey(DesktopKey::Escape);
+                    return true;
+                }
+                if (event.cbutton.button == SDL_CONTROLLER_BUTTON_X) {
+                    desktopPointer_.tapKey(DesktopKey::Tab);
+                    return true;
+                }
+            }
+#endif
             const auto device = controllers_.find(event.cbutton.which);
             const auto input = buttonAction(event.cbutton.button);
             if (desktopPointer_.active() || !windowFocused_ || device == controllers_.end() ||
@@ -364,6 +382,18 @@ bool Launcher::tick() {
         case ViewGesture::None:
             break;
         }
+#ifdef __linux__
+        const bool optionsDown = SDL_GameControllerGetButton(device.handle, SDL_CONTROLLER_BUTTON_START);
+        if (desktopPointer_.active() || device.optionsBlocked) {
+            device.options = {};
+            device.optionsBlocked = optionsDown;
+        } else if (device.options.update(optionsDown, now) == ViewGesture::Tap) {
+            preferController(device);
+            if (windowFocused_) action(Action::Back);
+            else desktopPointer_.tapKey(DesktopKey::Escape);
+            redraw = true;
+        }
+#endif
         if (pointerController_ == entry.first)
             desktopPointer_.update(pointerControls(device.handle), now);
         if (!desktopPointer_.active() && windowFocused_ && device.direction != Action::None &&
@@ -606,11 +636,25 @@ void Launcher::line(int x1, int y1, int x2, int y2, SDL_Color color) const {
 }
 
 void Launcher::icon(Icon symbol, int x, int y, SDL_Color color, int scale) const {
+    const auto stroke = [&](std::vector<SDL_Point>& points) {
+        SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
+        const auto render = [&] {
+            SDL_RenderDrawLines(renderer_, points.data(), static_cast<int>(points.size()));
+        };
+        render();
+        if (scale < 3) return;
+        for (auto& point : points) ++point.x;
+        render();
+        for (auto& point : points) {
+            --point.x;
+            ++point.y;
+        }
+        render();
+    };
     const auto path = [&](std::initializer_list<SDL_Point> points) {
         std::vector<SDL_Point> scaled;
         for (const auto& point : points) scaled.push_back({x + point.x * scale, y + point.y * scale});
-        SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
-        SDL_RenderDrawLines(renderer_, scaled.data(), static_cast<int>(scaled.size()));
+        stroke(scaled);
     };
     const auto circle = [&](int cx, int cy, int radius, int start, int end) {
         std::vector<SDL_Point> points;
@@ -619,8 +663,7 @@ void Launcher::icon(Icon symbol, int x, int y, SDL_Color color, int scale) const
             points.push_back({x + cx * scale + static_cast<int>(std::lround(std::cos(angle) * radius * scale)),
                               y + cy * scale + static_cast<int>(std::lround(std::sin(angle) * radius * scale))});
         }
-        SDL_SetRenderDrawColor(renderer_, color.r, color.g, color.b, color.a);
-        SDL_RenderDrawLines(renderer_, points.data(), static_cast<int>(points.size()));
+        stroke(points);
     };
     switch (symbol) {
         case Icon::Games:
@@ -662,31 +705,47 @@ void Launcher::icon(Icon symbol, int x, int y, SDL_Color color, int scale) const
 
 void Launcher::drawHome() const {
     const auto& tile = tiles[selected_];
-    text("HOME", "mono", 64, 153, cyan, 4);
-    text(tile.heading, "hero", 62, 182, white);
-    text(tile.description, "body", 66, 278, soft);
-    fill(heroButton, {201, 233, 255, 255});
-    text(tile.button, "label", 82, 347, {10, 29, 54, 255});
-    line(237, 354, 243, 359, {10, 29, 54, 255});
-    line(243, 359, 237, 364, {10, 29, 54, 255});
-    text("QUICK LAUNCH", "mono", 64, 415, soft, 3);
+    text("APPS", "mono", 64, 117, soft, 3);
 
     for (std::size_t i = 0; i < tiles.size(); ++i) {
         const auto rect = tileRect(static_cast<int>(i));
         SDL_RenderCopy(renderer_, tileArt_[i], nullptr, &rect);
         const bool focused = static_cast<int>(i) == selected_;
-        outline(rect, focused ? cyan : SDL_Color{129, 167, 209, 98});
+        if (!focused) fill(rect, {6, 16, 14, 51});
+        fill({rect.x, rect.y + 135, rect.w, 47}, {8, 18, 16, 216});
+        line(rect.x + 1, rect.y + 135, rect.x + rect.w - 2, rect.y + 135, separator);
+        outline(rect, focused ? mint : separator);
         if (focused) {
-            outline({rect.x - 3, rect.y - 3, rect.w + 6, rect.h + 6}, {94, 180, 252, 123});
-            fill({rect.x, rect.y + rect.h - 3, rect.w, 3}, cyan);
+            outline({rect.x + 1, rect.y + 1, rect.w - 2, rect.h - 2}, mint);
+            fill({rect.x + 68, rect.y + rect.h + 8, 46, 4}, mint);
         }
-        icon(tiles[i].icon, rect.x + 16, rect.y + 21, white, 2);
-        text(tiles[i].label, "label", rect.x + 17, rect.y + 101, white);
+        icon(tiles[i].icon, rect.x + 43, rect.y + 18, focused ? mint : white, 3);
+        text(tiles[i].label, "label", rect.x + 15, rect.y + 148, white);
     }
+
+    fill(detailPanel, {11, 24, 21, 247});
+    const SDL_Rect art{842, 374, 373, 210};
+    auto* texture = tileArt_[selected_];
+    int artWidth, artHeight;
+    SDL_QueryTexture(texture, nullptr, nullptr, &artWidth, &artHeight);
+    const int cropHeight = std::min(artHeight, artWidth * art.h / art.w);
+    const SDL_Rect crop{0, (artHeight - cropHeight) / 2, artWidth, cropHeight};
+    SDL_RenderCopy(renderer_, texture, &crop, &art);
+    fill(art, {7, 18, 16, 64});
+    icon(tile.icon, 932, 377, mint, 6);
+    outline(detailPanel, separator);
+
+    text(tile.heading, "hero", 88, 392, white);
+    text(tile.description, "body", 90, 479, soft);
+    fill(heroButton, mint);
+    constexpr SDL_Color ink{12, 28, 20, 255};
+    text(tile.button, "label", 106, 529, ink);
+    line(271, 535, 276, 540, ink);
+    line(276, 540, 271, 545, ink);
 }
 
 void Launcher::drawPage() const {
-    fill({0, 94, width, 546}, {4, 11, 27, 143});
+    fill({0, 94, width, 546}, {8, 17, 14, 155});
     outline(backButton, separator);
     text(page_ == Page::Confirm ? "<  Back" : "<  Home", "label", 76, 138, soft);
 
@@ -713,8 +772,8 @@ void Launcher::drawPage() const {
     for (int i = firstRow_; i < end; ++i) {
         const auto rect = rowRect(i - firstRow_);
         const bool focused = i == row_;
-        fill(rect, focused ? SDL_Color{24, 63, 111, 235} : SDL_Color{13, 29, 54, 225});
-        outline(rect, focused ? cyan : separator);
+        fill(rect, focused ? SDL_Color{36, 65, 51, 245} : SDL_Color{14, 28, 23, 235});
+        outline(rect, focused ? mint : separator);
         text(rows_[i].label, "label", rect.x + 16, rect.y + 7, white, 0, 620);
         text(rows_[i].detail, "small", rect.x + 16, rect.y + 31, soft);
         if (rows_[i].decrease.empty()) {
@@ -728,13 +787,13 @@ void Launcher::drawPage() const {
     }
     if (rows_.size() > visibleRows)
         text(std::to_string(row_ + 1) + " / " + std::to_string(rows_.size()),
-             "mono", 877, 263, cyan);
+             "mono", 877, 263, mint);
 }
 
 void Launcher::drawFooter() const {
     const auto hint = [&](const char* key, const char* label, int x, int size) {
-        outline({x, 663, size, 25}, {92, 137, 182, 130});
-        text(key, "mono", x + 7, 665, cyan);
+        outline({x, 663, size, 25}, separator);
+        text(key, "mono", x + 7, 665, mint);
         text(label, "small", x + size + 10, 666, soft);
     };
     line(64, 639, 1216, 639, separator);
@@ -744,12 +803,12 @@ void Launcher::drawFooter() const {
         controllerType_ == SDL_CONTROLLER_TYPE_XBOXONE;
     const char* help = preview_ ? "" : "SUPER + SPACE  HOME";
     if (desktopPointer_.active()) {
-        hint("RIGHT STICK", "Move", 64, 111);
-        hint(playStation ? "R2" : "RT", "Click / drag", 250, 40);
-        hint(playStation ? "L2" : "LT", "Right-click", 447, 40);
-        hint("HOLD R3", "Scroll", 645, 80);
+        hint(playStation ? "PAD / STICK" : "RIGHT STICK", "Move", 64, 111);
+        hint(playStation ? "CROSS / L3" : "A / L3", "Click / drag", 231, 91);
+        hint(playStation ? "PAD / R3" : "R3", "Right-click", 432, 81);
+        hint(playStation ? "HOLD R1" : "HOLD RB", "Scroll", 620, 77);
         help = playStation ? "TAP SHARE / CREATE  EXIT" : "TAP VIEW / BACK  EXIT";
-    } else if (controllerPrimary_) {
+    } else if (!controllers_.empty()) {
         hint("D-PAD / STICK", "Move", 64, 122);
         hint(playStation ? "CROSS" : xbox ? "A" : "BOTTOM", "Select", 271, 76);
         hint(playStation ? "CIRCLE" : xbox ? "B" : "RIGHT", "Back", 451, 76);
@@ -766,18 +825,18 @@ void Launcher::drawFooter() const {
 void Launcher::draw() const {
     SDL_RenderCopy(renderer_, sky_, nullptr, nullptr);
     line(64, 91, 1216, 91, separator);
-    line(65, 58, 77, 36, cyan);
-    line(66, 58, 78, 36, cyan);
-    line(77, 36, 90, 58, cyan);
-    line(78, 36, 91, 58, cyan);
-    line(71, 51, 85, 51, cyan);
-    line(71, 52, 85, 52, cyan);
+    line(65, 58, 77, 36, mint);
+    line(66, 58, 78, 36, mint);
+    line(77, 36, 90, 58, mint);
+    line(78, 36, 91, 58, mint);
+    line(71, 51, 85, 51, mint);
+    line(71, 52, 85, 52, mint);
     text("ARCWAY", "label", 104, 35, white, 4);
-    icon(Icon::Pad, 1001, 33, controllers_.empty() ? soft : cyan);
+    icon(Icon::Pad, 1001, 33, controllers_.empty() ? soft : mint);
     const char* controllerStatus = desktopPointer_.active() ? "PAD MOUSE"
         : controllers_.empty() ? "NO GAMEPAD" : "GAMEPAD ON";
     text(controllerStatus, "mono", 1043, 42,
-         controllers_.empty() ? soft : cyan, 1);
+         controllers_.empty() ? soft : mint, 1);
     line(1151, 35, 1151, 59, separator);
     text(clock_, "body", 1161, 34, white);
 
@@ -786,7 +845,7 @@ void Launcher::draw() const {
     drawFooter();
 
     if (SDL_GetTicks64() < statusUntil_) {
-        fill({63, 597, 640, 32}, {10, 26, 48, 245});
+        fill({64, 597, 640, 32}, {12, 29, 23, 245});
         text(status_, "small", 76, 602, white, 0, 600);
     }
 }
@@ -809,6 +868,9 @@ bool Launcher::selfTest() {
     event.button.y = tileRect(3).y + 20;
     handle(event);
     if (!require(page_ == Page::Settings && rows_.size() == 5, "mouse opens settings")) return false;
+    action(Action::Back);
+    pointer(heroButton.x + 10, heroButton.y + 10, true);
+    if (!require(page_ == Page::Settings, "mouse opens selected app from details")) return false;
     pointer(759, rowRect(0).y + 20, true);
     if (!require(statusUntil_ > SDL_GetTicks64(), "mouse can decrease volume")) return false;
 
@@ -880,7 +942,23 @@ bool Launcher::selfTest() {
     sample = {0, -32767, 24000, 0, true};
     const auto scroll = motion.update(sample, 0.05);
     if (!require(scroll.dx == 0 && scroll.dy == 0 && scroll.wheel > 0 && !scroll.left && scroll.right,
-        "stick-click scrolls and releasing the right trigger drops a drag")) return false;
+        "shoulder hold scrolls and releasing the right trigger drops a drag")) return false;
+    sample = {};
+    sample.primary = true;
+    motion.reset(sample);
+    if (!require(!motion.update(sample, 0.02).left, "a held click cannot fire on entry")) return false;
+    sample.primary = false;
+    sample.touch = PointerTouch{0.3f, 0.4f};
+    if (!require(motion.update(sample, 0.02).dx == 0, "first touch does not jump")) return false;
+    sample.touch = PointerTouch{0.34f, 0.45f};
+    sample.primary = sample.secondary = true;
+    const auto touch = motion.update(sample, 0.02);
+    if (!require(touch.dx > 0 && touch.dy > 0 && touch.left && touch.right,
+        "touchpad moves the pointer and both mapped buttons click")) return false;
+    sample = {};
+    motion.update(sample, 0.02);
+    sample.touch = PointerTouch{0.85f, 0.2f};
+    if (!require(motion.update(sample, 0.02).dx == 0, "touch after lifting does not jump")) return false;
     event = {};
     event.type = SDL_WINDOWEVENT;
     event.window.event = SDL_WINDOWEVENT_FOCUS_GAINED;

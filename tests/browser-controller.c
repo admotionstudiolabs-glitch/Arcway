@@ -15,8 +15,8 @@ static void test_menu_and_stick(void)
     assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 10, 1) == PAD_NONE);
     assert(arcway_pad_step(&pad, 0, 0, 0, 120, 1) == PAD_PLAY);
     assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 500, 1) == PAD_NONE);
-    assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 1149, 1) == PAD_NONE);
-    assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 1150, 1) == PAD_MENU);
+    assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 1199, 1) == PAD_NONE);
+    assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 1200, 1) == PAD_MENU);
     assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 2000, 1) == PAD_NONE);
     assert(arcway_pad_step(&pad, 0, 0, 0, 2010, 1) == PAD_NONE);
     assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 2100, 0) == PAD_NONE);
@@ -25,6 +25,20 @@ static void test_menu_and_stick(void)
     assert(arcway_pad_step(&pad, 0, 14000, 0, 3544, 1) == PAD_NONE);
     assert(arcway_pad_step(&pad, 0, 14000, 0, 3545, 1) == PAD_RIGHT);
     assert(arcway_pad_step(&pad, 0, 3000, 0, 3600, 1) == PAD_NONE);
+}
+
+static void test_mouse_owns_click_and_shortcuts(void)
+{
+    ArcwayPad pad = { .mouse_mode = 1 };
+    const uint32_t shortcuts = BUTTON(A) | BUTTON(B) | BUTTON(X) | BUTTON(RIGHTSHOULDER);
+    assert(arcway_pad_step(&pad, shortcuts, 0, 0, 0, 1) == PAD_NONE);
+    assert(arcway_pad_step(&pad, shortcuts | BUTTON(DPAD_UP), 0, 0, 10, 1) == PAD_UP);
+    pad.mouse_mode = 0;
+    assert(arcway_pad_step(&pad, shortcuts, 0, 0, 20, 1) == PAD_NONE);
+    assert(arcway_pad_step(&pad, 0, 0, 0, 30, 1) == PAD_NONE);
+    assert(arcway_pad_step(&pad, BUTTON(A), 0, 0, 40, 1) == PAD_SELECT);
+    assert(arcway_pad_step(&pad, BUTTON(START), 0, 0, 60, 1) == PAD_NONE);
+    assert(arcway_pad_step(&pad, 0, 0, 0, 760, 1) == PAD_MENU);
 }
 
 static void test_controller_preference(void)
@@ -60,6 +74,15 @@ static void test_keyboard_layout(void)
     assert(strcmp(arcway_key_label(&ui, ui.row, ui.column, letter), "Go") == 0);
     arcway_set_panel(&ui, PANEL_CLOSED);
     assert(!ui.shifted && !ui.symbols);
+#ifndef __APPLE__
+    arcway_set_panel(&ui, PANEL_CONTROLS);
+    arcway_move_selection(&ui, PAD_DOWN);
+    arcway_move_selection(&ui, PAD_DOWN);
+    assert(ui.row * COMMAND_COLUMNS + ui.column == COMMAND_GAMES);
+    arcway_move_selection(&ui, PAD_RIGHT);
+    arcway_move_selection(&ui, PAD_RIGHT);
+    assert(ui.row * COMMAND_COLUMNS + ui.column == COMMAND_SAVE_GAME);
+#endif
 }
 
 static void test_sdl_device(void)
@@ -91,6 +114,7 @@ static void test_sdl_device(void)
 int main(void)
 {
     test_menu_and_stick();
+    test_mouse_owns_click_and_shortcuts();
     test_controller_preference();
     test_keyboard_layout();
     test_sdl_device();

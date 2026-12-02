@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+game=/usr/games/openarena
+profile=${HOME:?}/.openarena/baseoa
+pad_profile=/usr/share/arcway/openarena-pad.cfg
+
+if [ ! -f "$profile/q3config.cfg" ] && [ ! -f "$profile/autoexec.cfg" ]; then
+    mkdir -p "$profile"
+    # Leave any profile the player already supplied intact.
+    if [ ! -e "$profile/arcway-pad.cfg" ]; then
+        cp --no-clobber "$pad_profile" "$profile/arcway-pad.cfg"
+    fi
+    set -- +set in_joystick 1 +exec arcway-pad.cfg "$@"
+fi
+
+exec "$game" "$@"

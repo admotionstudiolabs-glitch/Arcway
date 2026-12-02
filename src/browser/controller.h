@@ -13,7 +13,7 @@ typedef struct {
     uint32_t buttons;
     PadInput direction;
     uint64_t repeat_at, menu_at, scan_at;
-    int initialized, menu_armed, menu_started, menu_sent;
+    int initialized, menu_armed, menu_started, menu_sent, mouse_mode;
 } ArcwayPad;
 
 int arcway_pad_init(ArcwayPad *pad);
@@ -25,6 +25,9 @@ typedef enum { PANEL_CLOSED, PANEL_CONTROLS, PANEL_KEYBOARD, PANEL_PAGE } PadPan
 typedef enum {
     COMMAND_ADDRESS, COMMAND_BACK, COMMAND_FORWARD, COMMAND_RELOAD,
     COMMAND_PAGE, COMMAND_HOME, COMMAND_PLAY, COMMAND_DASHBOARD,
+#ifndef __APPLE__
+    COMMAND_GAMES, COMMAND_SAVE_GAME,
+#endif
     COMMAND_COUNT
 } BrowserCommand;
 enum { COMMAND_COLUMNS = 4, KEY_ROWS = 5, KEY_COLUMNS = 10, KEY_ACTIONS = 6 };

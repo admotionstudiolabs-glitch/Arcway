@@ -3,6 +3,7 @@
 #include <stdlib.h>
 
 #include "controller.h"
+#include "../desktop_input.h"
 
 #define BUTTON(name) (UINT32_C(1) << SDL_CONTROLLER_BUTTON_##name)
 
@@ -50,8 +51,10 @@ static PadInput movement(uint32_t buttons, int x, int y, int threshold)
 
 PadInput arcway_pad_step(ArcwayPad *pad, uint32_t buttons, int x, int y, uint64_t now, int focused)
 {
-    const uint32_t pressed = buttons & ~pad->buttons;
+    uint32_t pressed = buttons & ~pad->buttons;
     pad->buttons = buttons;
+    if (pad->mouse_mode)
+        pressed &= ~(BUTTON(A) | BUTTON(B) | BUTTON(X) | BUTTON(RIGHTSHOULDER));
     if (!focused) {
         pad->direction = PAD_NONE;
         pad->menu_armed = 0;
@@ -61,17 +64,17 @@ PadInput arcway_pad_step(ArcwayPad *pad, uint32_t buttons, int x, int y, uint64_
     }
 
     if (!(buttons & BUTTON(START))) {
-        const int tapped = pad->menu_started && !pad->menu_sent;
+        const int finished = pad->menu_started && !pad->menu_sent;
         pad->menu_armed = 1;
         pad->menu_started = 0;
         pad->menu_sent = 0;
-        if (tapped) return PAD_PLAY;
+        if (finished) return now - pad->menu_at >= ARCWAY_MENU_HOLD_MS ? PAD_MENU : PAD_PLAY;
     } else if (pad->menu_armed && !pad->menu_sent) {
         if (pressed & BUTTON(START)) {
             pad->menu_at = now;
             pad->menu_started = 1;
         }
-        if (pad->menu_started && now - pad->menu_at >= 650) {
+        if (pad->menu_started && now - pad->menu_at >= ARCWAY_MENU_HOLD_MS) {
             pad->menu_sent = 1;
             return PAD_MENU;
         }
@@ -125,17 +128,23 @@ PadInput arcway_pad_poll(ArcwayPad *pad, int focused)
 }
 
 const char *const arcway_commands[COMMAND_COUNT] = {
-    "Address", "Back", "Forward", "Reload", "Page links", "Browser home", "Play / browse", "Dashboard"
+    "Address", "Back", "Forward", "Reload", "Page links", "Browser home", "Play / browse", "Dashboard",
+#ifndef __APPLE__
+    "Install games", "Save web game",
+#endif
 };
 
 static const char arcway_scroll_up[] = "window.scrollBy({top:-0.75*innerHeight,behavior:'smooth'})";
 static const char arcway_scroll_down[] = "window.scrollBy({top:0.75*innerHeight,behavior:'smooth'})";
+#define PAGE_CONTROLS "a[href],button:not(:disabled),[role=button][tabindex]," \
+    "input:not([type=hidden]):not(:disabled),textarea:not(:disabled),select:not(:disabled)," \
+    "[contenteditable]:not([contenteditable=false])"
 static const char arcway_open_link[] =
     "(()=>{const e=document.activeElement;"
-    "if(e?.matches('a[href],button:not(:disabled),[role=button][tabindex]'))e.click()})()";
+    "if(e?.matches('" PAGE_CONTROLS "'))e.click()})()";
 
 #define LINK_NAVIGATION(direction) \
-    "(()=>{const links=[...document.querySelectorAll('a[href],button:not(:disabled),[role=button][tabindex]')]" \
+    "(()=>{const links=[...document.querySelectorAll('" PAGE_CONTROLS "')]" \
     ".filter(e=>e.tabIndex>=0&&e.getClientRects().length&&getComputedStyle(e).visibility==='visible');" \
     "if(!links.length)return;" \
     "const at=links.indexOf(document.activeElement);" \
@@ -144,6 +153,7 @@ static const char arcway_open_link[] =
 static const char arcway_previous_link[] = LINK_NAVIGATION("-1");
 static const char arcway_next_link[] = LINK_NAVIGATION("1");
 #undef LINK_NAVIGATION
+#undef PAGE_CONTROLS
 
 const char *arcway_page_action(PadInput input)
 {
@@ -187,12 +197,17 @@ void arcway_set_panel(BrowserPad *ui, PadPanel panel)
 void arcway_move_selection(BrowserPad *ui, PadInput input)
 {
     if (ui->panel == PANEL_CLOSED) return;
-    const int rows = ui->panel == PANEL_KEYBOARD ? KEY_ROWS : COMMAND_COUNT / COMMAND_COLUMNS;
+    const int rows = ui->panel == PANEL_KEYBOARD ? KEY_ROWS :
+        (COMMAND_COUNT + COMMAND_COLUMNS - 1) / COMMAND_COLUMNS;
     const int last_row = ui->row;
     if (input == PAD_UP && ui->row > 0) --ui->row;
     if (input == PAD_DOWN && ui->row < rows - 1) ++ui->row;
-    const int count = ui->panel == PANEL_KEYBOARD ? arcway_key_count(ui->row) : COMMAND_COLUMNS;
-    const int previous = ui->panel == PANEL_KEYBOARD ? arcway_key_count(last_row) : COMMAND_COLUMNS;
+    const int remaining = COMMAND_COUNT - ui->row * COMMAND_COLUMNS;
+    const int previous_remaining = COMMAND_COUNT - last_row * COMMAND_COLUMNS;
+    const int count = ui->panel == PANEL_KEYBOARD ? arcway_key_count(ui->row) :
+        (remaining < COMMAND_COLUMNS ? remaining : COMMAND_COLUMNS);
+    const int previous = ui->panel == PANEL_KEYBOARD ? arcway_key_count(last_row) :
+        (previous_remaining < COMMAND_COLUMNS ? previous_remaining : COMMAND_COLUMNS);
 
     if (ui->row != last_row && previous != count)
         ui->column = ((ui->column * 2 + 1) * count) / (previous * 2);

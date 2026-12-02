@@ -1,4 +1,5 @@
 #include "desktop_pointer.hpp"
+#include "desktop_input.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,6 +8,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #elif defined(__linux__)
 #include <X11/Xlib.h>
+#include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
 #undef None
 #endif
@@ -45,7 +47,7 @@ void postEvent(CGEventRef event) {
 ViewGesture ViewButton::update(bool down, std::uint64_t now) {
     if (down) {
         if (!pressedAt_) pressedAt_ = now;
-        if (!held_ && now - *pressedAt_ >= 700) {
+        if (!held_ && now - *pressedAt_ >= ARCWAY_MENU_HOLD_MS) {
             held_ = true;
             return ViewGesture::Hold;
         }
@@ -53,7 +55,7 @@ ViewGesture ViewButton::update(bool down, std::uint64_t now) {
     }
     ViewGesture gesture = ViewGesture::None;
     if (pressedAt_ && !held_)
-        gesture = now - *pressedAt_ >= 700 ? ViewGesture::Hold : ViewGesture::Tap;
+        gesture = now - *pressedAt_ >= ARCWAY_MENU_HOLD_MS ? ViewGesture::Hold : ViewGesture::Tap;
     pressedAt_.reset();
     held_ = false;
     return gesture;
@@ -61,18 +63,28 @@ ViewGesture ViewButton::update(bool down, std::uint64_t now) {
 
 void PointerMotion::reset(const PointerControls& controls) {
     *this = {};
-    // A trigger held when entering mouse mode must be released before it can click.
-    suppressLeft_ = controls.rightTrigger > triggerRelease;
-    suppressRight_ = controls.leftTrigger > triggerRelease;
+    suppressLeft_ = controls.primary || controls.rightTrigger > triggerRelease;
+    suppressRight_ = controls.secondary || controls.leftTrigger > triggerRelease;
+    touch_ = controls.touch;
 }
 
 PointerFrame PointerMotion::update(const PointerControls& controls, double seconds) {
     const double elapsed = std::clamp(seconds, 0.0, 0.05);
     PointerFrame frame;
-    left_ = triggerDown(controls.rightTrigger, left_, suppressLeft_);
-    right_ = triggerDown(controls.leftTrigger, right_, suppressRight_);
+    left_ = triggerDown(controls.primary ? 32767 : controls.rightTrigger, left_, suppressLeft_);
+    right_ = triggerDown(controls.secondary ? 32767 : controls.leftTrigger, right_, suppressRight_);
     frame.left = left_;
     frame.right = right_;
+
+    if (controls.touch && touch_ && !controls.scroll) {
+        touchXRemainder_ += (controls.touch->x - touch_->x) * 1000;
+        touchYRemainder_ += (controls.touch->y - touch_->y) * 650;
+        frame.dx = consumeWhole(touchXRemainder_);
+        frame.dy = consumeWhole(touchYRemainder_);
+    } else {
+        touchXRemainder_ = touchYRemainder_ = 0;
+    }
+    touch_ = controls.touch;
 
     if (controls.scroll) {
         xRemainder_ = yRemainder_ = 0;
@@ -93,8 +105,8 @@ PointerFrame PointerMotion::update(const PointerControls& controls, double secon
     const double distance = (150 + 1150 * movement) * movement * elapsed;
     xRemainder_ += distance * controls.x / magnitude;
     yRemainder_ += distance * controls.y / magnitude;
-    frame.dx = consumeWhole(xRemainder_);
-    frame.dy = consumeWhole(yRemainder_);
+    frame.dx += consumeWhole(xRemainder_);
+    frame.dy += consumeWhole(yRemainder_);
     return frame;
 }
 
@@ -123,6 +135,10 @@ const char* DesktopPointer::start(const PointerControls& controls, std::uint64_t
         return "This X11 desktop does not provide the XTEST mouse extension.";
     }
     display_ = display;
+    // The X server releases the selection if the launcher exits or loses its connection.
+    const auto owner = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
+    XSetSelectionOwner(display, XInternAtom(display, ARCWAY_PAD_MOUSE_SELECTION, False), owner, CurrentTime);
+    XSync(display, False);
 #else
     return "Controller mouse is available in Arcway on Linux and macOS.";
 #endif
@@ -147,6 +163,27 @@ void DesktopPointer::stop() {
     display_ = nullptr;
 #endif
     active_ = false;
+}
+
+void DesktopPointer::tapKey(DesktopKey key) {
+#ifdef __linux__
+    auto* display = static_cast<Display*>(display_);
+    const bool temporary = !display;
+    if (temporary) display = XOpenDisplay(nullptr);
+    if (!display) return;
+    int eventBase, errorBase, major, minor;
+    if (!temporary || XTestQueryExtension(display, &eventBase, &errorBase, &major, &minor)) {
+        const auto code = XKeysymToKeycode(display, key == DesktopKey::Escape ? XK_Escape : XK_Tab);
+        if (code) {
+            XTestFakeKeyEvent(display, code, True, CurrentTime);
+            XTestFakeKeyEvent(display, code, False, CurrentTime);
+            XFlush(display);
+        }
+    }
+    if (temporary) XCloseDisplay(display);
+#else
+    (void)key;
+#endif
 }
 
 void DesktopPointer::post(const PointerFrame& frame) {
