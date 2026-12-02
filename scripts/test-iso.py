@@ -88,7 +88,9 @@ def wait_for_dashboard(process, monitor, output, deadline, stage):
                 (output / "screen.txt").write_text(result)
                 if "arcway" in result and "game library" in result:
                     return
-                if stage == "live" and not boot_selected and "live system" in result and "install" in result:
+                menu_visible = "start installer" in result and any(label in result for label in
+                    ("boot menu", "debian gnu/linux", "press enter to boot", "enter: boot", "live system"))
+                if stage == "live" and not boot_selected and menu_visible:
                     press_key(connection, "ret")
                     boot_selected = True
                 if stage == "installed" and not login_submitted and "enter your password" in result:
