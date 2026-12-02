@@ -25,7 +25,17 @@ def qmp_request(connection, command, arguments=None):
     raise RuntimeError("QEMU closed the monitor")
 
 
-def wait_for_dashboard(process, monitor, output, deadline, live):
+def press_key(connection, key):
+    qmp_request(connection, "send-key", {"keys": [{"type": "qcode", "data": key}], "hold-time": 40})
+    time.sleep(0.09)
+
+
+def log_in(connection):
+    for char in "arcway-test\tdisposable-vm-only\n":
+        press_key(connection, {"-": "minus", "\t": "tab", "\n": "ret"}.get(char, char))
+
+
+def wait_for_dashboard(process, monitor, output, deadline, stage):
     screen = output / "screen.ppm"
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(15)
@@ -38,6 +48,7 @@ def wait_for_dashboard(process, monitor, output, deadline, live):
             connection.readline()
             qmp_request(connection, "qmp_capabilities")
             boot_selected = False
+            login_submitted = False
             while time.monotonic() < deadline and process.poll() is None:
                 qmp_request(connection, "screendump", {"filename": str(screen)})
                 result = subprocess.check_output(["tesseract", screen, "stdout", "--psm", "11"],
@@ -45,9 +56,12 @@ def wait_for_dashboard(process, monitor, output, deadline, live):
                 (output / "screen.txt").write_text(result)
                 if "arcway" in result and "game library" in result:
                     return
-                if live and not boot_selected and "live system" in result and "install" in result:
-                    qmp_request(connection, "send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
+                if stage == "live" and not boot_selected and "live system" in result and "install" in result:
+                    press_key(connection, "ret")
                     boot_selected = True
+                if stage == "installed" and not login_submitted and "enter your password" in result:
+                    log_in(connection)
+                    login_submitted = True
                 time.sleep(5)
     raise RuntimeError(f"Arcway dashboard did not appear. Check {output}")
 
@@ -66,7 +80,7 @@ def run_vm(output, timeout, devices, *, stage):
                     if process.wait(timeout=timeout) != 0:
                         raise RuntimeError(f"Installer VM failed. Check {output}")
                 else:
-                    wait_for_dashboard(process, monitor, output, time.monotonic() + timeout, stage == "live")
+                    wait_for_dashboard(process, monitor, output, time.monotonic() + timeout, stage)
             finally:
                 if process.poll() is None:
                     process.terminate()
@@ -129,6 +143,8 @@ def main():
                 "-drive", f"if=pflash,format=raw,readonly=on,file={args.ovmf / 'OVMF_CODE_4M.ms.fd'}",
                 "-drive", f"if=pflash,format=raw,file={variables}"]
             run_vm(output / "uefi-usb", args.timeout, firmware + usb, stage="live")
+            if "UEFI Secure Boot is enabled" not in (output / "uefi-usb/serial.log").read_text():
+                raise RuntimeError("The guest did not confirm that Secure Boot was enabled")
     if args.only in (None, "install"):
         install_and_reboot(iso, output, args.timeout)
 
