@@ -35,15 +35,47 @@ def log_in(connection):
         press_key(connection, {"-": "minus", "\t": "tab", "\n": "ret"}.get(char, char))
 
 
+def connect_vm_socket(client, endpoint, process, deadline):
+    while process.poll() is None and time.monotonic() < deadline:
+        try:
+            client.connect(str(endpoint))
+        except (FileNotFoundError, ConnectionRefusedError):
+            time.sleep(0.25)
+        else:
+            return
+    raise RuntimeError(f"QEMU did not open {endpoint.name}")
+
+
+def wait_for_installer(process, serial, output, deadline):
+    with socket.socket(socket.AF_UNIX) as client, (output / "serial.log").open("wb", buffering=0) as log:
+        client.settimeout(2)
+        connect_vm_socket(client, serial, process, deadline)
+        prompt = b""
+        repeats = 0
+        while time.monotonic() < deadline and process.poll() is None:
+            try:
+                data = client.recv(65536)
+            except TimeoutError:
+                continue
+            if not data:
+                break
+            log.write(data)
+            prompt = (prompt + data)[-8192:].lower()
+            if b"installation complete" in prompt or b"default=15>" in prompt:
+                if repeats >= 4:
+                    raise RuntimeError(f"Installer repeatedly returned to its final prompt. Check {output}")
+                client.sendall(b"\r")
+                prompt = b""
+                repeats += 1
+    if process.wait(timeout=max(1, deadline - time.monotonic())) != 0:
+        raise RuntimeError(f"Installer VM failed. Check {output}")
+
+
 def wait_for_dashboard(process, monitor, output, deadline, stage):
     screen = output / "screen.ppm"
     with socket.socket(socket.AF_UNIX) as client:
         client.settimeout(15)
-        while not monitor.exists():
-            if process.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("QEMU did not open the monitor")
-            time.sleep(0.25)
-        client.connect(str(monitor))
+        connect_vm_socket(client, monitor, process, deadline)
         with client.makefile("rwb") as connection:
             connection.readline()
             qmp_request(connection, "qmp_capabilities")
@@ -71,16 +103,18 @@ def run_vm(output, timeout, devices, *, stage):
     accel = "kvm:tcg" if Path("/dev/kvm").exists() else "tcg"
     with tempfile.TemporaryDirectory(prefix="arcway-qmp-", dir="/tmp") as socket_dir:
         monitor = Path(socket_dir) / "qmp"
+        serial = Path(socket_dir) / "serial"
+        serial_device = f"unix:{serial},server=on,wait=off" if stage == "install" else f"file:{output / 'serial.log'}"
         command = ["qemu-system-x86_64", "-M", f"q35,smm=on,accel={accel}", "-m", "2048", "-smp", "2",
             "-display", "none", "-nic", "none", "-no-reboot",
-            "-qmp", f"unix:{monitor},server=on,wait=off", "-serial", f"file:{output / 'serial.log'}", *devices]
+            "-qmp", f"unix:{monitor},server=on,wait=off", "-serial", serial_device, *devices]
         with (output / "qemu.log").open("w") as log, subprocess.Popen(command, stderr=log, stdout=log) as process:
             try:
+                deadline = time.monotonic() + timeout
                 if stage == "install":
-                    if process.wait(timeout=timeout) != 0:
-                        raise RuntimeError(f"Installer VM failed. Check {output}")
+                    wait_for_installer(process, serial, output, deadline)
                 else:
-                    wait_for_dashboard(process, monitor, output, time.monotonic() + timeout, stage)
+                    wait_for_dashboard(process, monitor, output, deadline, stage)
             finally:
                 if process.poll() is None:
                     process.terminate()
