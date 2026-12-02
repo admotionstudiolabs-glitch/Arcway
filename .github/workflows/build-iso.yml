@@ -37,3 +37,16 @@ jobs:
             build/releases/*/arcway-amd64.source-sha256
           if-no-files-found: error
           compression-level: 0
+      - name: Install boot test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cpio ovmf qemu-system-x86 qemu-utils tesseract-ocr xorriso
+      - name: Test USB boot, installation and reboot
+        run: python3 scripts/test-iso.py build/releases/*/arcway-amd64.iso build/iso-test-results
+      - name: Upload boot test logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arcway-boot-tests
+          path: build/iso-test-results/
+          if-no-files-found: ignore

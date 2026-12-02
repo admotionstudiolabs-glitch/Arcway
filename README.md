@@ -17,7 +17,7 @@ sudo apt install apt-utils ca-certificates debootstrap debian-archive-keyring fi
 sudo ./scripts/build-iso.sh
 ```
 
-The build prints a new directory under `build/releases/` containing `arcway-amd64.iso`, its verified SHA-256 checksum, and the SHA-256 fingerprint of the build inputs. To verify a downloaded image, open its directory and run `sha256sum -c arcway-amd64.iso.sha256`. The build requires signed UEFI boot files and checks that the image contains both BIOS and UEFI boot entries. GitHub's **Build Arcway ISO** workflow uploads these files as an artifact.
+The build prints a new directory under `build/releases/` containing `arcway-amd64.iso`, its verified SHA-256 checksum, and the SHA-256 fingerprint of the build inputs. To verify a downloaded image, open its directory and run `sha256sum -c arcway-amd64.iso.sha256`. The build requires signed UEFI boot files and checks that the image contains both BIOS and UEFI boot entries. GitHub's **Build Arcway ISO** workflow uploads the image, tests USB boot with BIOS and Secure Boot, and exercises the installer and reboot using a temporary VM disk. Check the workflow result for the image you download.
 
 1. Write the ISO to a USB drive as a disk image. This erases the selected USB drive.
 2. Start the Acer and tap **F12** at the Acer logo. Select the USB drive. On models with the F12 option disabled, enter firmware setup with **F2** and enable **F12 Boot Menu**. [Acer boot-menu instructions](https://community.acer.com/en/en/kb/articles/563-why-cant-i-get-the-f12-boot-menu-to-work-on-my-notebook-or-netbook)
