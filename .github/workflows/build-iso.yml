@@ -56,17 +56,22 @@ jobs:
           path: build/releases
           github-token: ${{ github.token }}
           run-id: ${{ inputs.iso_run }}
-      - name: Install boot test tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cpio ovmf qemu-system-x86 qemu-utils tesseract-ocr xorriso
       - name: Test USB boot, installation and reboot
         run: |
           mapfile -t images < <(find build/releases -name arcway-amd64.iso -type f)
           test "${#images[@]}" -eq 1
           image=$(realpath "${images[0]}")
           (cd "$(dirname "$image")" && sha256sum -c arcway-amd64.iso.sha256)
-          python3 scripts/test-iso.py "$image" "$RUNNER_TEMP/arcway-iso-tests"
+          mkdir -p "$RUNNER_TEMP/arcway-iso-tests"
+          qemu_device=()
+          if [[ -c /dev/kvm ]]; then qemu_device=(--device /dev/kvm); fi
+          docker run --rm "${qemu_device[@]}" \
+            -v "$GITHUB_WORKSPACE:/workspace:ro" -v "$RUNNER_TEMP/arcway-iso-tests:/results" \
+            -w /workspace debian:13 bash -ec '
+              apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 update
+              apt-get install -y --no-install-recommends cpio ovmf python3 qemu-system-x86 qemu-utils tesseract-ocr xorriso
+              python3 scripts/test-iso.py "$1" /results
+            ' test-iso "/workspace/${image#"$GITHUB_WORKSPACE/"}"
       - name: Upload boot test logs and screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -81,9 +81,9 @@ def install_and_reboot(iso, output, timeout):
     preseed = Path(__file__).resolve().parents[1] / "tests/iso-install.cfg"
     with tempfile.TemporaryDirectory(prefix="arcway-install-") as scratch:
         work = Path(scratch)
-        installer = work / "install.amd"
+        installer = work / "install"
         subprocess.run(["xorriso", "-osirrox", "on", "-indev", iso,
-            "-extract", "/install.amd", installer], check=True)
+            "-extract", "/install", installer], check=True)
         kernel = installer / "vmlinuz"
         graphical = installer / "gtk/initrd.gz"
         if (installer / "gtk/vmlinuz").is_file():
