@@ -64,9 +64,15 @@ int main(int argc, char** argv) {
                              arcway::width, arcway::height, flags), SDL_DestroyWindow);
         if (!window) throw std::runtime_error(SDL_GetError());
         SDL_SetWindowMinimumSize(window.get(), 640, 360);
+#ifdef __linux__
+        // The dashboard redraws on input and does not need OpenGL to show the first frame.
+        SdlPtr<SDL_Renderer, SDL_DestroyRenderer> renderer(
+            SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_SOFTWARE), SDL_DestroyRenderer);
+#else
         SdlPtr<SDL_Renderer, SDL_DestroyRenderer> renderer(
             SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_ACCELERATED), SDL_DestroyRenderer);
         if (!renderer) renderer.reset(SDL_CreateRenderer(window.get(), -1, SDL_RENDERER_SOFTWARE));
+#endif
         if (!renderer || SDL_RenderSetLogicalSize(renderer.get(), arcway::width, arcway::height) != 0)
             throw std::runtime_error(SDL_GetError());
         SDL_SetRenderDrawBlendMode(renderer.get(), SDL_BLENDMODE_BLEND);
