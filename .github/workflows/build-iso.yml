@@ -2,12 +2,21 @@ name: Build Arcway ISO
 
 on:
   workflow_dispatch:
+    inputs:
+      iso_run:
+        description: Existing Arcway ISO run ID to retest
+        required: false
   push:
     branches:
       - codex/arcway-acer-readiness
+    paths-ignore:
+      - .github/workflows/build-iso.yml
+      - scripts/test-iso.py
+      - tests/iso-install.cfg
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   iso:
@@ -16,6 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build on Debian 13
+        if: ${{ !inputs.iso_run }}
         run: |
           docker run --rm --privileged \
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace debian:13 bash -ec '
@@ -28,6 +38,7 @@ jobs:
               ./scripts/build-iso.sh
             '
       - name: Upload boot image and checksum
+        if: ${{ !inputs.iso_run }}
         uses: actions/upload-artifact@v4
         with:
           name: arcway-amd64
@@ -37,16 +48,29 @@ jobs:
             build/releases/*/arcway-amd64.source-sha256
           if-no-files-found: error
           compression-level: 0
+      - name: Retrieve previously built ISO
+        if: ${{ inputs.iso_run }}
+        uses: actions/download-artifact@v4
+        with:
+          name: arcway-amd64
+          path: build/releases
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.iso_run }}
       - name: Install boot test tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cpio ovmf qemu-system-x86 qemu-utils tesseract-ocr xorriso
       - name: Test USB boot, installation and reboot
-        run: python3 scripts/test-iso.py build/releases/*/arcway-amd64.iso build/iso-test-results
+        run: |
+          mapfile -t images < <(find build/releases -name arcway-amd64.iso -type f)
+          test "${#images[@]}" -eq 1
+          image=$(realpath "${images[0]}")
+          (cd "$(dirname "$image")" && sha256sum -c arcway-amd64.iso.sha256)
+          python3 scripts/test-iso.py "$image" "$RUNNER_TEMP/arcway-iso-tests"
       - name: Upload boot test logs and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: arcway-boot-tests
-          path: build/iso-test-results/
+          path: ${{ runner.temp }}/arcway-iso-tests/
           if-no-files-found: ignore
